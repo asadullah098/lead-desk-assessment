@@ -89,6 +89,13 @@ All 14 tests pass, the React production build succeeds, and all 399 sample notes
 I ran the final tests against the untouched starter code. Nine failed, covering all six reported bugs. All 14 passed on the fixed code, including a run with the host set to Los Angeles time. The public repository is created, and I’ll verify its contents after pushing.
 ```
 
+# Follow-up code review
+
+The following discussion took place after the initial publication. It starts
+with the request to review the six fixes. The intervening chat about submission,
+the assignment overview and transcript presentation is outside these two
+excerpts. The email queue discussed at the end is a proposed improvement.
+
 # Follow-up discussion about the first fix
 
 ## User
@@ -1189,4 +1196,222 @@ I’ll trace what happens when two requests arrive with the same submission ID, 
 
 ````text
 The test sent three overlapping requests and one later retry through two API instances. All four received the same lead ID, and the database recorded one lead and one thank-you email. The migration test also confirmed that existing duplicate records were preserved.
+````
+
+## Codex
+
+````text
+## Bug 6 — Duplicate leads and thank-you emails
+
+This bug involves three important backend concepts.
+
+- **Race conditions**
+- **Idempotency**
+- **Database constraints**
+
+### 1. What was happening?
+
+Imagine a customer filling out the enquiry form on a slow internet connection.
+
+They click Send, wait a few seconds, see no response and click Send again.
+
+Both requests reach the backend, resulting in two leads and two thank-you emails.
+
+### 2. What was wrong with the original code?
+
+The original backend followed this sequence.
+
+```javascript
+await mailer.send({
+  to: email,
+  subject: 'Thanks for your enquiry',
+  body: 'Thanks for getting in touch.'
+});
+
+db.prepare(`
+  INSERT INTO leads
+  (name, email, message, submission_id)
+  VALUES (?, ?, ?, ?)
+`).run(name, email, message, submission_id);
+```
+
+There were two problems.
+
+- The email was sent before the lead was saved.
+- The database allowed duplicate submission IDs.
+
+Interestingly, the frontend was already generating a unique submission ID using:
+
+```javascript
+crypto.randomUUID()
+```
+
+The backend simply wasn't enforcing its uniqueness.
+
+### 3. Why couldn't we just check whether the lead already exists?
+
+You might suggest something like this:
+
+```javascript
+const existing = db.prepare(
+  'SELECT id FROM leads WHERE submission_id = ?'
+).get(submission_id);
+
+if (!existing) {
+  // Create lead and send email
+}
+```
+
+This seems reasonable, but it introduces a **race condition** when multiple server instances handle requests concurrently.
+
+| Time | Request A | Request B |
+|---|---|---|
+| 1 | Checks database | |
+| 2 | | Checks database |
+| 3 | No existing lead found | No existing lead found |
+| 4 | Inserts lead | Inserts lead |
+| 5 | Sends email | Sends email |
+
+Both requests can pass the check before either completes the insertion.
+
+### 4. How we fixed it
+
+We implemented three layers of protection.
+
+#### Layer 1 — Frontend protection
+
+```jsx
+<button type="submit" disabled={sending}>
+  Send
+</button>
+```
+
+This prevents repeated clicks while a submission is being processed.
+
+#### Layer 2 — Database protection
+
+We created [007_submission_ids.sql](https://github.com/asadullah098/lead-desk-assessment/blob/main/server/migrations/007_submission_ids.sql).
+
+```sql
+CREATE UNIQUE INDEX leads_submission_id
+ON leads(submission_id);
+```
+
+Now the database enforces uniqueness even when multiple server instances process the same submission simultaneously.
+
+We also preserved existing duplicate records and their notes to avoid losing historical customer data.
+
+#### Layer 3 — Backend protection
+
+```sql
+INSERT INTO leads (
+  name, email, phone, message,
+  team, submission_id, created_at
+)
+VALUES (?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(submission_id) DO NOTHING
+RETURNING id;
+```
+
+The important part is:
+
+```sql
+ON CONFLICT(submission_id) DO NOTHING
+```
+
+The database handles the uniqueness check and insertion as a single atomic operation.
+
+If the submission already exists, the backend returns the existing lead ID.
+
+```javascript
+if (!lead) {
+  const existing = db.prepare(
+    'SELECT id FROM leads WHERE submission_id = ?'
+  ).get(key);
+
+  return res.status(200).json(existing);
+}
+```
+
+Only the request that successfully creates the lead proceeds to send the thank-you email.
+
+### 5. What is idempotency?
+
+Idempotency means repeating the same operation multiple times produces the same intended effect as performing it once.
+
+For example:
+
+| Request | Submission ID | Response | Email |
+|---|---|---|---|
+| First | ABC123 | 201 Created | Sent |
+| Second | ABC123 | 200 OK | Skipped |
+| Third | ABC123 | 200 OK | Skipped |
+| Fourth | XYZ789 | 201 Created | Sent |
+
+The same customer can still submit another genuine enquiry because a new submission receives a new UUID.
+
+### 6. How we tested it
+
+We used `Promise.all()` to simulate simultaneous requests across two API instances.
+
+```javascript
+const results = await Promise.all([
+  send(first),
+  send(second),
+  send(first)
+]);
+
+results.push(await send(second));
+```
+
+I just reran the tests.
+
+| Metric | Before | After |
+|---|---:|---:|
+| Requests | 4 | 4 |
+| Leads created | 4 | 1 |
+| Emails generated | 4 | 1 |
+
+All four submission and migration tests passed.
+
+### 7. There's still an interesting edge case
+
+Our current implementation follows this order:
+
+```text
+Save lead successfully
+        ↓
+Send thank-you email
+        ↓
+Return success response
+```
+
+Imagine the database successfully saves the lead, but the email provider is temporarily unavailable.
+
+The customer retries the submission. Our backend recognizes the existing submission ID and skips sending another email.
+
+**How would you handle this situation so that the customer eventually receives the thank-you email without introducing duplicate leads or duplicate emails?**
+
+This is a genuine limitation of our current implementation and a good system design question for the interview.
+
+I've also committed our review discussion locally through the initial Bug 6 test results. The updated transcript hasn't been pushed to GitHub yet.
+````
+
+## User
+
+````text
+i think we could use a queue to retry failed emails and use the submission id to prevent duplicate emails, right?
+
+````
+
+## Codex
+
+````text
+Yes. A queue can handle retries, and the submission ID can help prevent duplicates. I’ll check how Lead Desk records emails so we can pin down where that protection belongs.
+````
+
+## Codex
+
+````text
+Lead Desk’s `outbox` table records simulated sends. It doesn’t track pending jobs. I’d save the lead and a pending email job in one database transaction, then have a worker retry temporary failures. If the provider accepts a message but its reply gets lost, the worker should reuse the same key, such as `thank-you:ABC123`. That prevents a second send only if the provider honors the key across retries.
 ````
