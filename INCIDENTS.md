@@ -19,3 +19,18 @@ matching SQLite storage.
 
 `test/days.test.js` checks the two included leads, the adjacent excluded
 instants, the year change and the email count.
+
+## 2. Dashboard counter resets
+
+I submitted a lead through one API instance and started a second against the
+same database. Its first stats request returned zero. Each Lambda instance
+held its own count in memory. A new instance started at zero and a warm one
+could keep yesterday's count until the next submission.
+
+The stats route now counts saved leads for the current IST day on each read.
+Migration 004 indexes the timestamp for this range query and the digest.
+New leads and stats both use the injected clock, so requests agree even in
+tests with a fixed date.
+
+The second test in `test/days.test.js` verifies a cold start, writes through
+two instances and a midnight rollover before another enquiry arrives.
