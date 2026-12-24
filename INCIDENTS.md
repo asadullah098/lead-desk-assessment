@@ -68,3 +68,18 @@ the dashboard.
 and the summary response. This assumes the existing demo user selector.
 A real deployment would need to authenticate the caller instead of trusting
 the supplied user ID and restrict who can trigger the scheduler.
+
+## 5. Notes appear empty after migration
+
+I inserted a note under schema 002 and ran 003. The text was still in
+`body`, but the API read `content`, which was NULL. Migration 003 added a
+nullable column and copied only rows where it was already non-null. The
+seed script also inserted body-only notes after migrations finished.
+
+The migration runner records completed files. Editing 003 would leave
+production unchanged. Migration 006 copies the original body only into
+missing content. The seed now writes both columns just like the API.
+
+`test/migrations.test.js` runs the original migrations in order, adds a note
+with edited content after 003, then upgrades. It checks both notes and
+confirms that running the migrations again is a no-op.
