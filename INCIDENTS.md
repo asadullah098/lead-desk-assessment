@@ -34,3 +34,18 @@ tests with a fixed date.
 
 The second test in `test/days.test.js` verifies a cold start, writes through
 two instances and a midnight rollover before another enquiry arrives.
+
+## 3. Slow lead list
+
+I counted SQLite reads for a list of 400 leads with 200 assigned owners.
+The route made 602 calls. Two fetched the user and list, 400 counted notes,
+and 200 looked up owners. At the documented 10 ms per round trip, that
+accounts for roughly six seconds of network time alone.
+
+One list query now joins the owner and counts matching notes inside SQLite.
+Migration 005 indexes `notes.lead_id` so each count can use an index lookup.
+A left join keeps unassigned leads in the response.
+
+`test/list.test.js` measures two reads including authentication on the same
+fixture. It also checks newest-first ordering, owner names, missing owners,
+multiple notes and zero notes.
