@@ -4,6 +4,11 @@ Run `npm test` on Node 22.13 or later. On Windows with Node 22.18 the original
 command tried to load the directory as a module. The test script now targets
 the test files explicitly. All four original tests passed before the app changes.
 
+I ran the final test files against the original server at `5f0bd3d`. Nine of
+14 tests failed, covering all six incidents. All 14 pass after the fixes.
+To upgrade an existing database, run `npm run migrate`. Migrations 001 through
+003 are unchanged.
+
 ## 1. Missing leads in the morning summary
 
 I ran the 1 January digest at 09:00 IST with the process set to UTC. Of two
