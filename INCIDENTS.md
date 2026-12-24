@@ -49,3 +49,22 @@ A left join keeps unassigned leads in the response.
 `test/list.test.js` measures two reads including authentication on the same
 fixture. It also checks newest-first ordering, owner names, missing owners,
 multiple notes and zero notes.
+
+## 4. Team access
+
+The sales manager's list returned an Accounts lead. Reading that lead by ID
+also returned 200. The access helper granted managers the admin predicate,
+and the detail and note routes only checked that the lead existed.
+The digest endpoint also returned every matching name and email to its caller.
+
+Managers now see their own team. Members retain access to their own and
+unassigned leads within their team. Admins retain full access. The detail and
+note routes use the same scope as the list and return 404 for both invisible
+and missing leads. The scheduler still emails the complete summary to the
+sales head. The HTTP response now contains just the date and count used by
+the dashboard.
+
+`test/access.test.js` checks both teams, all roles, direct reads, note writes
+and the summary response. This assumes the existing demo user selector.
+A real deployment would need to authenticate the caller instead of trusting
+the supplied user ID and restrict who can trigger the scheduler.

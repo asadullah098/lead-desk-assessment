@@ -23,9 +23,11 @@ test('the morning digest covers all of yesterday in IST even on a UTC host', asy
 
   const res = await api.request('/api/internal/digest', { method: 'POST' });
   assert.equal(res.body.date, '2025-12-31');
-  assert.deepEqual(res.body.leads.map((lead) => lead.id), [2, 3]);
+  assert.equal(res.body.count, 2);
   const email = api.db.prepare('SELECT body FROM outbox').get();
   assert.match(email.body, /2 new leads on 2025-12-31/);
+  assert.ok(email.body.includes('2025-12-30T18:30:00.000Z'));
+  assert.ok(email.body.includes('2025-12-31T18:29:59.999Z'));
 });
 
 test('stats survive a cold start, combine writes and roll over at IST midnight without a POST', async (t) => {

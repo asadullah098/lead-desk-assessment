@@ -69,8 +69,14 @@ export function createApp({ db, mailer = createMailer(db), clock = () => new Dat
     res.json(leads);
   });
 
+  function visibleLead(req) {
+    const scope = leadScope(req.user);
+    return db.prepare(`SELECT * FROM leads WHERE id = ? AND ${scope.where}`)
+      .get(Number(req.params.id), ...scope.params);
+  }
+
   app.get('/api/leads/:id', requireUser, (req, res) => {
-    const lead = db.prepare('SELECT * FROM leads WHERE id = ?').get(Number(req.params.id));
+    const lead = visibleLead(req);
     if (!lead) return res.status(404).json({ error: 'Lead not found' });
 
     const notes = db
@@ -87,7 +93,7 @@ export function createApp({ db, mailer = createMailer(db), clock = () => new Dat
   app.post('/api/leads/:id/notes', requireUser, (req, res) => {
     const text = req.body?.text?.trim();
     if (!text) return res.status(400).json({ error: 'Note text is required' });
-    const lead = db.prepare('SELECT id FROM leads WHERE id = ?').get(Number(req.params.id));
+    const lead = visibleLead(req);
     if (!lead) return res.status(404).json({ error: 'Lead not found' });
 
     const result = db
@@ -98,7 +104,8 @@ export function createApp({ db, mailer = createMailer(db), clock = () => new Dat
 
   // Called by the scheduler every morning at 9:00 AM IST.
   app.post('/api/internal/digest', async (req, res) => {
-    res.json(await runDigest(db, mailer, clock()));
+    const { date, count } = await runDigest(db, mailer, clock());
+    res.json({ date, count });
   });
 
   return app;
