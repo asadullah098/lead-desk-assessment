@@ -31,22 +31,36 @@ export function createApp({ db, mailer = createMailer(db), clock = () => new Dat
   // Public enquiry form.
   app.post('/api/leads', async (req, res) => {
     const { name, email, phone, message, team, submission_id } = req.body ?? {};
-    if (!name?.trim() || !email?.includes('@') || !message?.trim()) {
+    if (typeof name !== 'string' || !name.trim() || typeof email !== 'string' || !email.includes('@') ||
+        typeof message !== 'string' || !message.trim()) {
       return res.status(400).json({ error: 'Name, a valid email and a message are required' });
     }
+    if ((submission_id != null && typeof submission_id !== 'string') ||
+        (phone != null && typeof phone !== 'string')) {
+      return res.status(400).json({ error: 'Phone and submission ID must be strings' });
+    }
     const leadTeam = TEAMS.includes(team) ? team : 'sales';
+    const key = submission_id?.trim() || null;
+    // Claim the submission in SQLite before starting any asynchronous work.
+    const lead = db.prepare(`
+      INSERT INTO leads (name, email, phone, message, team, submission_id, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(submission_id) DO NOTHING
+      RETURNING id
+    `).get(name.trim(), email.trim(), phone ?? null, message.trim(), leadTeam, key, clock().toISOString());
+
+    if (!lead) {
+      const existing = db.prepare('SELECT id FROM leads WHERE submission_id = ?').get(key);
+      return res.status(200).json(existing);
+    }
 
     await mailer.send({
-      to: email,
+      to: email.trim(),
       subject: 'Thanks for your enquiry',
       body: `Hi ${name.trim()}, thanks for getting in touch. Our ${leadTeam} team will reply shortly.`,
     });
 
-    const result = db
-      .prepare('INSERT INTO leads (name, email, phone, message, team, submission_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .run(name.trim(), email.trim(), phone ?? null, message.trim(), leadTeam, submission_id ?? null, clock().toISOString());
-
-    res.status(201).json({ id: Number(result.lastInsertRowid) });
+    res.status(201).json(lead);
   });
 
   app.get('/api/stats', (req, res) => {

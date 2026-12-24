@@ -83,3 +83,28 @@ missing content. The seed now writes both columns just like the API.
 `test/migrations.test.js` runs the original migrations in order, adds a note
 with edited content after 003, then upgrades. It checks both notes and
 confirms that running the migrations again is a no-op.
+
+## 6. Duplicate enquiries and thank-you messages
+
+Three concurrent requests and one later retry with the same form ID produced
+four emails. The form already reused a UUID until success, but the route
+sent mail before saving the lead and the database allowed repeated IDs.
+
+Migration 007 makes the submission ID unique. For old duplicates it keeps
+the key on the earliest row by ID and clears it on the others, preserving
+every lead and its notes for review. Blank or missing IDs become NULL, so
+legacy clients can still submit independent enquiries.
+
+The API now inserts first. Only the successful insert sends mail and returns
+201. A conflict returns the original ID with 200. The form disables Send
+while waiting. The database constraint works across instances even if two
+requests reach the API at once.
+
+`test/submissions.test.js` verifies one row and one email across two servers,
+a later retry, independent IDs and clients without IDs. The migration test
+also covers existing duplicates.
+
+This gives one send attempt per key. If a provider fails after the database
+commit, the lead survives and another POST will not resend the message.
+Reliable delivery would need a durable mail queue and provider-side
+deduplication.

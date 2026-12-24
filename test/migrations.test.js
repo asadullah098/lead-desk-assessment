@@ -34,3 +34,14 @@ test('upgrading a database already on 003 restores missing notes and keeps edite
   assert.deepEqual(notes.map((n) => n.content), ['Original note', 'Edited note']);
   assert.deepEqual(migrate(db), []);
 });
+
+test('existing duplicates keep their records and the first lead owns the retry key', (t) => {
+  const db = productionDb(t);
+  db.exec(`UPDATE leads SET submission_id = 'old-key' WHERE id = 1;
+           INSERT INTO leads (name, email, message, submission_id)
+           VALUES ('Test', 'a@test.example', 'Hi', 'old-key')`);
+  migrate(db);
+  const rows = db.prepare('SELECT submission_id FROM leads ORDER BY id').all();
+  assert.deepEqual(rows.map((r) => r.submission_id), ['old-key', null]);
+  assert.throws(() => db.exec("UPDATE leads SET submission_id = 'old-key' WHERE id = 2"), /UNIQUE/);
+});
